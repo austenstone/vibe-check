@@ -1,0 +1,49 @@
+name: '🧿 Vibe Check'
+description: 'Ward off bad vibes from your repo. Detect and manage AI-generated slop PRs.'
+author: 'Austen Stone'
+
+branding:
+  icon: 'shield'
+  color: 'blue'
+
+inputs:
+  github-token:
+    description: 'GitHub token for API access'
+    required: false
+    default: ${{ github.token }}
+  sensitivity:
+    description: 'Detection sensitivity (low, medium, high)'
+    required: false
+    default: 'medium'
+  action-on-detect:
+    description: 'What to do when AI slop is detected (label, comment, close)'
+    required: false
+    default: 'label,comment'
+  label:
+    description: 'Label to apply to flagged PRs'
+    required: false
+    default: 'vibe-check-failed'
+  close-threshold:
+    description: 'Minimum confidence score (0-100) to auto-close. Only used if action-on-detect includes close.'
+    required: false
+    default: '90'
+  allowlist:
+    description: 'Comma-separated list of bot accounts to allow (e.g. dependabot[bot],renovate[bot])'
+    required: false
+    default: 'dependabot[bot],renovate[bot],github-actions[bot]'
+  max-account-age-days:
+    description: 'Flag accounts newer than this many days'
+    required: false
+    default: '30'
+
+outputs:
+  is-flagged:
+    description: 'Whether the PR was flagged as potential AI slop'
+  confidence:
+    description: 'Confidence score (0-100) that the PR is AI-generated slop'
+  signals:
+    description: 'JSON array of detection signals that fired'
+
+runs:
+  using: 'node20'
+  main: 'dist/index.js'

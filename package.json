@@ -1,0 +1,36 @@
+{
+  "name": "vibe-check",
+  "version": "0.1.0",
+  "description": "🧿 Ward off bad vibes from your repo. Detect and manage AI-generated slop PRs.",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "ncc build src/index.ts -o dist --source-map --license licenses.txt",
+    "lint": "eslint src/",
+    "test": "jest"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/austenstone/vibe-check.git"
+  },
+  "keywords": [
+    "github-action",
+    "ai-detection",
+    "vibe-check",
+    "slop",
+    "pull-request",
+    "open-source",
+    "maintainer"
+  ],
+  "author": "Austen Stone",
+  "license": "MIT",
+  "dependencies": {
+    "@actions/core": "^1.11.1",
+    "@actions/github": "^6.0.0",
+    "@octokit/rest": "^22.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^25.2.3",
+    "@vercel/ncc": "^0.38.4",
+    "typescript": "^5.9.3"
+  }
+}
