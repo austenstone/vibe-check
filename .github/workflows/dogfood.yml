@@ -1,0 +1,17 @@
+name: 🧿 Dogfood
+on:
+  pull_request:
+    types: [opened]
+
+jobs:
+  vibe-check:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./
+        with:
+          sensitivity: 'low'
+          action-on-detect: 'comment'
