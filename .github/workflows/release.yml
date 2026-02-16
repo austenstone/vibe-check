@@ -10,6 +10,18 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Verify dist/ is up to date
+        run: |
+          if [ -n "$(git diff --name-only dist/)" ]; then
+            echo "::error::dist/ is out of date! Build locally and commit."
+            exit 1
+          fi
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
@@ -17,8 +29,13 @@ jobs:
       - name: Update major version tag
         run: |
           VERSION=${GITHUB_REF#refs/tags/}
-          MAJOR=${VERSION%%.*}
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -fa $MAJOR -m "Update $MAJOR tag to $VERSION"
-          git push origin $MAJOR --force
+          # Only update the major tag for stable semantic versions: vMAJOR.MINOR.PATCH
+          if [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            MAJOR=${VERSION%%.*}
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git tag -fa "$MAJOR" -m "Update $MAJOR tag to $VERSION"
+            git push origin "$MAJOR" --force
+          else
+            echo "Tag '$VERSION' is not a stable semantic version (vMAJOR.MINOR.PATCH); skipping major tag update."
+          fi
