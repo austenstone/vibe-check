@@ -4,7 +4,8 @@ import { Config } from './types';
 import { analyzeAuthor } from './signals/author';
 import { analyzeContent } from './signals/content';
 import { analyzeBehavior } from './signals/behavior';
-import { calculateScore } from './scorer';
+import { calculateScore, generateJobSummary } from './scorer';
+import * as fs from 'fs';
 
 async function run(): Promise<void> {
   try {
@@ -61,6 +62,13 @@ async function run(): Promise<void> {
     core.setOutput('is-flagged', result.flagged.toString());
     core.setOutput('confidence', result.confidence.toString());
     core.setOutput('signals', JSON.stringify(result.signals));
+
+    // Write job summary
+    const jobSummary = generateJobSummary(result, prNumber, prAuthor);
+    const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+    if (summaryFile) {
+      fs.appendFileSync(summaryFile, jobSummary);
+    }
 
     if (!result.flagged) {
       core.info(`✅ Vibe Check passed (confidence: ${result.confidence}%)`);
