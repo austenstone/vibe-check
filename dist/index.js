@@ -29966,6 +29966,7 @@ const author_1 = __nccwpck_require__(5990);
 const content_1 = __nccwpck_require__(2984);
 const behavior_1 = __nccwpck_require__(2511);
 const scorer_1 = __nccwpck_require__(2727);
+const fs = __importStar(__nccwpck_require__(9896));
 async function run() {
     try {
         const token = core.getInput('github-token', { required: true });
@@ -30013,6 +30014,12 @@ async function run() {
         core.setOutput('is-flagged', result.flagged.toString());
         core.setOutput('confidence', result.confidence.toString());
         core.setOutput('signals', JSON.stringify(result.signals));
+        // Write job summary
+        const jobSummary = (0, scorer_1.generateJobSummary)(result, prNumber, prAuthor);
+        const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+        if (summaryFile) {
+            fs.appendFileSync(summaryFile, jobSummary);
+        }
         if (!result.flagged) {
             core.info(`✅ Vibe Check passed (confidence: ${result.confidence}%)`);
             return;
@@ -30085,11 +30092,33 @@ run();
 "use strict";
 
 Object.defineProperty(exports, "__esModule", ({ value: true }));
+exports.getSignalSeverity = getSignalSeverity;
+exports.groupBySeverity = groupBySeverity;
 exports.calculateScore = calculateScore;
+exports.generateJobSummary = generateJobSummary;
 const SENSITIVITY_MULTIPLIER = {
     low: 0.7,
     medium: 1.0,
     high: 1.4,
+};
+function getSignalSeverity(signal) {
+    if (signal.weight >= 30)
+        return 'high';
+    if (signal.weight >= 15)
+        return 'medium';
+    return 'low';
+}
+function groupBySeverity(signals) {
+    const groups = { high: [], medium: [], low: [] };
+    for (const s of signals) {
+        groups[getSignalSeverity(s)].push(s);
+    }
+    return groups;
+}
+const SEVERITY_EMOJI = {
+    high: '🔴',
+    medium: '🟡',
+    low: '🟢',
 };
 /**
  * Calculate a confidence score from all detected signals
@@ -30108,20 +30137,71 @@ function calculateScore(signals, sensitivity) {
     };
     const threshold = thresholds[sensitivity] ?? 35;
     const flagged = confidence >= threshold;
-    // Generate human-readable summary
+    // Generate human-readable summary (PR comment)
     const summary = flagged
-        ? `🧿 **Vibe Check Failed** (confidence: ${confidence}%)\n\n` +
-            `This PR triggered ${firedSignals.length} detection signal${firedSignals.length === 1 ? '' : 's'}:\n\n` +
-            firedSignals
-                .sort((a, b) => b.weight - a.weight)
-                .map(s => `- **${s.name}** — ${s.description}${s.details ? ` (${s.details})` : ''}`)
-                .join('\n') +
-            '\n\n---\n' +
-            '_This check helps maintainers identify potentially AI-generated PRs. ' +
-            'If this is a legitimate contribution, please engage with the maintainers to explain your changes._\n\n' +
-            '🧿 [Vibe Check](https://github.com/austenstone/vibe-check)'
+        ? formatComment(firedSignals, confidence)
         : `🧿 **Vibe Check Passed** (confidence: ${confidence}%)`;
     return { flagged, confidence, signals: firedSignals, summary };
+}
+function formatComment(firedSignals, confidence) {
+    const grouped = groupBySeverity(firedSignals);
+    let md = `🧿 **Vibe Check Failed** — confidence: **${confidence}%**\n\n`;
+    md += `This PR triggered **${firedSignals.length}** detection signal${firedSignals.length === 1 ? '' : 's'}.\n\n`;
+    for (const severity of ['high', 'medium', 'low']) {
+        const signals = grouped[severity];
+        if (signals.length === 0)
+            continue;
+        md += `### ${SEVERITY_EMOJI[severity]} ${severity.charAt(0).toUpperCase() + severity.slice(1)} Severity\n\n`;
+        md += '| Signal | Description | Weight |\n|--------|-------------|--------|\n';
+        for (const s of signals.sort((a, b) => b.weight - a.weight)) {
+            md += `| \`${s.name}\` | ${s.description}${s.details ? ` — _${s.details}_` : ''} | ${s.weight} |\n`;
+        }
+        md += '\n';
+    }
+    md += '---\n';
+    md += '_This check helps maintainers identify potentially AI-generated PRs. ';
+    md += 'If this is a legitimate contribution, please engage with the maintainers to explain your changes._\n\n';
+    md += '🧿 [Vibe Check](https://github.com/austenstone/vibe-check)';
+    return md;
+}
+/**
+ * Generate a rich markdown job summary for GITHUB_STEP_SUMMARY
+ */
+function generateJobSummary(result, prNumber, prAuthor) {
+    const statusEmoji = result.flagged ? '🚨' : '✅';
+    const statusText = result.flagged ? 'Failed' : 'Passed';
+    let md = `# 🧿 Vibe Check ${statusText} ${statusEmoji}\n\n`;
+    md += `| | |\n|---|---|\n`;
+    md += `| **PR** | #${prNumber} |\n`;
+    md += `| **Author** | @${prAuthor} |\n`;
+    md += `| **Confidence** | ${result.confidence}% |\n`;
+    md += `| **Status** | ${statusText} |\n\n`;
+    if (!result.flagged) {
+        md += `> No concerning signals detected. This PR looks legitimate.\n`;
+        return md;
+    }
+    const grouped = groupBySeverity(result.signals);
+    for (const severity of ['high', 'medium', 'low']) {
+        const signals = grouped[severity];
+        if (signals.length === 0)
+            continue;
+        md += `## ${SEVERITY_EMOJI[severity]} ${severity.charAt(0).toUpperCase() + severity.slice(1)} Severity\n\n`;
+        for (const s of signals.sort((a, b) => b.weight - a.weight)) {
+            md += `- **${s.name}** (weight: ${s.weight}) — ${s.description}`;
+            if (s.details)
+                md += `\n  > ${s.details}`;
+            md += '\n';
+        }
+        md += '\n';
+    }
+    // Confidence breakdown bar
+    md += `## Confidence Breakdown\n\n`;
+    md += `\`\`\`\n`;
+    const barWidth = 40;
+    const filled = Math.round((result.confidence / 100) * barWidth);
+    md += `[${'█'.repeat(filled)}${'░'.repeat(barWidth - filled)}] ${result.confidence}%\n`;
+    md += `\`\`\`\n`;
+    return md;
 }
 
 
@@ -30353,14 +30433,17 @@ async function analyzeContent(octokit, owner, repo, prNumber, prTitle, prBody) {
             details: `Title: "${prTitle}"`,
         });
     }
-    // Signal: Massive reformatting (AI loves to reformat everything)
+    // Fetch diff patches for deeper analysis
+    let patches = [];
+    let fileContents = [];
     try {
         const { data: files } = await octokit.rest.pulls.listFiles({ owner, repo, pull_number: prNumber, per_page: 100 });
         const totalChanges = files.reduce((sum, f) => sum + f.changes, 0);
         const totalFiles = files.length;
-        // Whitespace-only changes (reformatting)
+        patches = files.map((f) => f.patch ?? '').filter(Boolean);
+        fileContents = files.map((f) => ({ filename: f.filename, patch: f.patch ?? '' }));
+        // Signal: Massive reformatting (AI loves to reformat everything)
         const whitespaceOnlyFiles = files.filter((f) => {
-            // If additions ≈ deletions and filename hasn't changed, likely reformatting
             return f.additions > 0 && f.deletions > 0 &&
                 Math.abs(f.additions - f.deletions) < 5 &&
                 f.changes > 50;
@@ -30401,6 +30484,120 @@ async function analyzeContent(octokit, owner, repo, prNumber, prTitle, prBody) {
             weight: 10,
             fired: true,
             details: 'No issue reference found in PR body',
+        });
+    }
+    // ── NEW HEURISTICS ──
+    // Combine all added lines from patches for analysis
+    const addedLines = patches
+        .flatMap(p => p.split('\n'))
+        .filter(line => line.startsWith('+') && !line.startsWith('+++'))
+        .map(line => line.slice(1));
+    // Signal: Overly verbose comments
+    const verboseCommentPatterns = [
+        /\/\/\s*This (function|method|class|variable|constant) (takes?|accepts?|receives?|returns?|is used to|will)/i,
+        /\/\/\s*(Initialize|Declare|Define|Create|Set up) (the|a|an) \w+ (variable|constant|array|object|instance)/i,
+        /\/\/\s*(Import|Require) (the )?(necessary|required|needed) (modules?|packages?|libraries?|dependencies)/i,
+        /\/\*\*?\s*\n?\s*\*?\s*This (function|method) (takes?|accepts?) .{20,} and (returns?|outputs?)/i,
+        /\/\/\s*(Loop|Iterate) (through|over|across) (the|each|all)/i,
+        /\/\/\s*Check (if|whether) /i,
+        /\/\/\s*Return the (result|value|output|response|data)/i,
+    ];
+    const verboseCommentCount = addedLines.filter(line => verboseCommentPatterns.some(p => p.test(line.trim()))).length;
+    if (verboseCommentCount >= 3) {
+        signals.push({
+            name: 'verbose-comments',
+            description: 'Code contains overly verbose, AI-style explanatory comments',
+            weight: 20,
+            fired: true,
+            details: `${verboseCommentCount} verbose comments detected (e.g., "This function takes...")`,
+        });
+    }
+    // Signal: Unused imports (added imports that aren't referenced in added code)
+    const importLines = addedLines.filter(line => /^\s*(import\s|from\s|const\s+\w+\s*=\s*require\(|var\s+\w+\s*=\s*require\()/.test(line));
+    if (importLines.length > 0) {
+        // Extract imported names
+        const importedNames = [];
+        for (const line of importLines) {
+            // ES6: import { x, y } from ...  or  import x from ...
+            const braceMatch = line.match(/import\s*\{([^}]+)\}/);
+            if (braceMatch) {
+                importedNames.push(...braceMatch[1].split(',').map(s => s.trim().split(/\s+as\s+/).pop().trim()));
+            }
+            const defaultMatch = line.match(/import\s+(\w+)\s+from/);
+            if (defaultMatch)
+                importedNames.push(defaultMatch[1]);
+            // CJS: const x = require(...)
+            const cjsMatch = line.match(/(?:const|var|let)\s+(\w+)\s*=\s*require\(/);
+            if (cjsMatch)
+                importedNames.push(cjsMatch[1]);
+        }
+        const nonImportAdded = addedLines.filter(line => !/^\s*(import\s|from\s|const\s+\w+\s*=\s*require\()/.test(line)).join('\n');
+        const unusedImports = importedNames.filter(name => name.length > 1 && !new RegExp(`\\b${name}\\b`).test(nonImportAdded));
+        if (unusedImports.length >= 2) {
+            signals.push({
+                name: 'unused-imports',
+                description: 'PR adds imports that appear unused in the changed code',
+                weight: 15,
+                fired: true,
+                details: `Potentially unused: ${unusedImports.slice(0, 5).join(', ')}`,
+            });
+        }
+    }
+    // Signal: Generic variable names
+    const genericNamePattern = /\b(let|const|var)\s+(data|result|temp|tmp|item|items|val|value|obj|arr|list|res|ret|output|input|stuff|thing|foo|bar|baz)\b/g;
+    const genericNameMatches = addedLines.filter(line => genericNamePattern.test(line));
+    // Reset regex lastIndex
+    genericNamePattern.lastIndex = 0;
+    const uniqueGenericNames = new Set();
+    for (const line of addedLines) {
+        let match;
+        const re = /\b(?:let|const|var)\s+(data|result|temp|tmp|item|items|val|value|obj|arr|list|res|ret|output|input|stuff|thing|foo|bar|baz)\b/g;
+        while ((match = re.exec(line)) !== null) {
+            uniqueGenericNames.add(match[1]);
+        }
+    }
+    if (uniqueGenericNames.size >= 3) {
+        signals.push({
+            name: 'generic-variable-names',
+            description: 'Code uses many generic, non-descriptive variable names',
+            weight: 15,
+            fired: true,
+            details: `Generic names found: ${[...uniqueGenericNames].slice(0, 6).join(', ')}`,
+        });
+    }
+    // Signal: Dead/unreachable code patterns
+    const deadCodePatterns = [
+        /\breturn\b[^;]*;\s*\n\+\s*\S/, // Code after return (checked across lines)
+        /\bif\s*\(\s*(true|false|1|0)\s*\)/, // if(true) or if(false)
+        /\bwhile\s*\(\s*false\s*\)/,
+        /\bconsole\.log\(/, // leftover debug statements
+    ];
+    const deadCodeCount = addedLines.filter(line => deadCodePatterns.some(p => p.test(line.trim()))).length;
+    if (deadCodeCount >= 3) {
+        signals.push({
+            name: 'dead-code',
+            description: 'PR contains dead code, debug statements, or unreachable logic',
+            weight: 15,
+            fired: true,
+            details: `${deadCodeCount} instances of dead/debug code detected`,
+        });
+    }
+    // Signal: Vague TODO comments
+    const vagueTodoPatterns = [
+        /\/\/\s*TODO:?\s*$/i,
+        /\/\/\s*TODO:?\s*(fix|add|update|implement|refactor|improve|handle|do)\s*(this|later|here|it)?\s*$/i,
+        /\/\/\s*TODO:?\s*.{1,15}$/i, // Very short TODOs
+        /\/\/\s*FIXME:?\s*$/i,
+        /\/\/\s*HACK:?\s*$/i,
+    ];
+    const vagueTodoCount = addedLines.filter(line => vagueTodoPatterns.some(p => p.test(line.trim()))).length;
+    if (vagueTodoCount >= 2) {
+        signals.push({
+            name: 'vague-todos',
+            description: 'PR adds vague TODO/FIXME comments without actionable context',
+            weight: 10,
+            fired: true,
+            details: `${vagueTodoCount} vague TODO comments found`,
         });
     }
     return signals;
